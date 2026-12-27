@@ -66,7 +66,7 @@ final class AndroidNativeBridge {
             throw new IllegalStateException("Discord Android RPC currently requires ARM64; detected " + arch);
         }
 
-        Path directory = Path.of("config", "sdrp", "natives", "android-arm64");
+        // Minecraft resolves this relative path from the active game directory.\n        Path directory = Path.of("config", "sdrp", "natives", "android-arm64");
         try {
             Files.createDirectories(directory);
             extract(directory, "libc++_shared.so");
