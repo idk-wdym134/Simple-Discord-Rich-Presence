@@ -34,6 +34,8 @@ public class RPClient {
 
     private IPCClient client = null;
     private RichPresence currentState = null;
+    private final boolean androidRuntime = AndroidNativeBridge.isAndroidRuntime();
+    private volatile boolean androidStarted;
 
     public final ArrayBlockingQueue<RichPresence> stateUpdateQueue = new ArrayBlockingQueue<>(24);
 
@@ -54,18 +56,26 @@ public class RPClient {
      * we set the client, we should avoid any CME's
      */
     private void connectClient() {
-        // Connect to the client in the thread to prevent blocking logic
-        if (this.client != null) {
+        if (androidRuntime) {
+            try {
+                androidStarted = AndroidNativeBridge.start(SDRPConfig.clientId.get());
+                if (androidStarted) {
+                    LOGGER.info("Discord Android direct RPC started; no companion app or OAuth is used");
+                    setState(State.LOADING_STATE.createPresence());
+                } else {
+                    LOGGER.error("Discord Android native RPC worker could not start");
+                }
+            } catch (RuntimeException | LinkageError error) {
+                LOGGER.error("Unable to initialize Discord Android direct RPC", error);
+            }
             return;
         }
 
-        System.out.println("CLIENT ID:::::::");
-        System.out.println(SDRPConfig.clientId.get());
+        if (this.client != null) return;
         this.client = new IPCClient(SDRPConfig.clientId.get());
         this.client.setListener(new IPCListener() {
             public void onReady(IPCClient client) {
                 LOGGER.info("Discord client ready");
-
                 setState(State.LOADING_STATE.createPresence());
             }
         });
@@ -82,18 +92,25 @@ public class RPClient {
      * is empty, the client isn't connected or the client is unset
      */
     private void processStateQueue() {
-        if (this.client == null || this.client.getStatus() != PipeStatus.CONNECTED) {
+        if (androidRuntime) {
+            if (!androidStarted || stateUpdateQueue.isEmpty()) return;
+            RichPresence state = stateUpdateQueue.poll();
+            if (state == null) return;
+            try {
+                AndroidNativeBridge.update(state);
+                if (SDRPConfig.logState.get()) {
+                    LOGGER.info("Queued Android Discord presence: {}", state.toJson());
+                }
+            } catch (RuntimeException | LinkageError error) {
+                LOGGER.error("Failed to send presence through Discord Android RPC", error);
+            }
             return;
         }
 
-        if (stateUpdateQueue.isEmpty()) {
-            return;
-        }
-
+        if (this.client == null || this.client.getStatus() != PipeStatus.CONNECTED) return;
+        if (stateUpdateQueue.isEmpty()) return;
         RichPresence state = stateUpdateQueue.poll();
-        if (state == null) {
-            return;
-        }
+        if (state == null) return;
 
         this.client.sendRichPresence(state, new Callback((s) -> {}, (e) -> {
             if (SDRPConfig.logState.get()) {
@@ -110,7 +127,9 @@ public class RPClient {
      * Runs every couple of minutes to ensure the current state is maintained in the client's state.
      */
     private void maintainCorrectState() {
-        if (currentState != null && client.getStatus() == PipeStatus.CONNECTED) {
+        if (currentState != null && (androidRuntime
+                ? androidStarted
+                : client != null && client.getStatus() == PipeStatus.CONNECTED)) {
             setState(currentState);
         }
     }
@@ -145,5 +164,17 @@ public class RPClient {
 
     public IPCClient getClient() {
         return client;
+    }
+
+    public void shutdown() {
+        if (androidRuntime && androidStarted) {
+            try {
+                AndroidNativeBridge.stop();
+            } catch (RuntimeException | LinkageError error) {
+                LOGGER.warn("Could not stop Discord Android RPC cleanly", error);
+            } finally {
+                androidStarted = false;
+            }
+        }
     }
 }
