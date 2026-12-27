@@ -1,8 +1,8 @@
 package com.sunekaer.sdrp.discord;
 
 import com.jagrosh.discordipc.entities.RichPresence;
-import net.fabricmc.loader.api.FabricLoader;
-import org.json.JSONObject;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -38,10 +38,16 @@ final class AndroidNativeBridge {
 
     static void update(RichPresence presence) {
         if (!started || presence == null) return;
-        JSONObject json = presence.toJson();
-        JSONObject timestamps = json.optJSONObject("timestamps");
-        long startedAt = timestamps == null ? 0L : timestamps.optLong("start", 0L);
-        nativeUpdate(json.optString("details", ""), json.optString("state", ""), startedAt);
+        JsonObject json = JsonParser.parseString(presence.toJson().toString()).getAsJsonObject();
+        String details = json.has("details") && !json.get("details").isJsonNull()
+                ? json.get("details").getAsString() : "";
+        String state = json.has("state") && !json.get("state").isJsonNull()
+                ? json.get("state").getAsString() : "";
+        JsonObject timestamps = json.has("timestamps") && json.get("timestamps").isJsonObject()
+                ? json.getAsJsonObject("timestamps") : null;
+        long startedAt = timestamps != null && timestamps.has("start") && !timestamps.get("start").isJsonNull()
+                ? timestamps.get("start").getAsLong() : 0L;
+        nativeUpdate(details, state, startedAt);
     }
 
     static synchronized void stop() {
@@ -60,8 +66,7 @@ final class AndroidNativeBridge {
             throw new IllegalStateException("Discord Android RPC currently requires ARM64; detected " + arch);
         }
 
-        Path directory = FabricLoader.getInstance().getConfigDir()
-                .resolve("sdrp").resolve("natives").resolve("android-arm64");
+        Path directory = Path.of("config", "sdrp", "natives", "android-arm64");
         try {
             Files.createDirectories(directory);
             extract(directory, "libc++_shared.so");
