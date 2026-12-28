@@ -11,7 +11,10 @@ import com.sunekaer.sdrp.config.SDRPConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import net.minecraft.client.MinecraftClient;
+
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -58,7 +61,18 @@ public class RPClient {
     private void connectClient() {
         if (androidRuntime) {
             try {
-                androidStarted = AndroidNativeBridge.start(SDRPConfig.clientId.get());
+                // Load the Discord Partner SDK on Minecraft's client thread. Its JNI_OnLoad
+                // performs JVM class lookups; MJLauncher uses a custom OpenJDK runtime, so avoid
+                // invoking the SDK loader from SDRP's scheduled worker thread.
+                CompletableFuture<Boolean> loadResult = new CompletableFuture<>();
+                MinecraftClient.getInstance().execute(() -> {
+                    try {
+                        loadResult.complete(AndroidNativeBridge.start(SDRPConfig.clientId.get()));
+                    } catch (Throwable error) {
+                        loadResult.completeExceptionally(error);
+                    }
+                });
+                androidStarted = loadResult.get(30, TimeUnit.SECONDS);
                 if (androidStarted) {
                     LOGGER.info("Discord Android direct RPC started; no companion app or OAuth is used");
                     setState(State.LOADING_STATE.createPresence());
