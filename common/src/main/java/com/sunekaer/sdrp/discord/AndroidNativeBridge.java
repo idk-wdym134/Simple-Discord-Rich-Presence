@@ -88,16 +88,12 @@ final class AndroidNativeBridge {
 
 
     /**
-     * The Discord Android SDK's JNI_OnLoad resolves Android SDK bridge classes through
-     * the loading application's classloader. Minecraft's launcher process does not
-     * automatically inherit classes from the separately installed Discord app.
-     *
-     * Check this before System.load(): some SDK builds crash the host JVM from
-     * JNI_OnLoad when these classes are absent instead of returning a normal JNI error.
+     * Verify only Java bridge classes actually shipped in the Partner SDK JAR.
+     * com.discord.MainApplication belongs to Discord's app, not the Partner SDK,
+     * and must never be treated as a class that Minecraft can load from the SDK.
      */
     private static void verifyAndroidSdkJavaBridge() {
         String[] requiredClasses = {
-                "com.discord.MainApplication",
                 "com.discord.socialsdk.DiscordSocialSdkInit",
                 "com.discord.socialsdk.AuthenticationClientCallback"
         };
