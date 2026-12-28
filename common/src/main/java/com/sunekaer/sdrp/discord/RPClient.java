@@ -11,7 +11,7 @@ import com.sunekaer.sdrp.config.SDRPConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.Minecraft;
 
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -65,7 +65,7 @@ public class RPClient {
                 // performs JVM class lookups; MJLauncher uses a custom OpenJDK runtime, so avoid
                 // invoking the SDK loader from SDRP's scheduled worker thread.
                 CompletableFuture<Boolean> loadResult = new CompletableFuture<>();
-                MinecraftClient.getInstance().execute(() -> {
+                Minecraft.getInstance().execute(() -> {
                     try {
                         loadResult.complete(AndroidNativeBridge.start(SDRPConfig.clientId.get()));
                     } catch (Throwable error) {
