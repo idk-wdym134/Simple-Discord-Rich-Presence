@@ -61,6 +61,7 @@ final class AndroidNativeBridge {
 
     private static synchronized void load() {
         if (loaded) return;
+        verifyAndroidSdkJavaBridge();
         String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
         if (!arch.contains("aarch64") && !arch.contains("arm64")) {
             throw new IllegalStateException("Discord Android RPC currently requires ARM64; detected " + arch);
@@ -82,6 +83,35 @@ final class AndroidNativeBridge {
             loaded = true;
         } catch (IOException | UnsatisfiedLinkError | SecurityException error) {
             throw new IllegalStateException("Could not load Discord Social SDK Android ARM64 libraries", error);
+        }
+    }
+
+
+    /**
+     * The Discord Android SDK's JNI_OnLoad resolves Android SDK bridge classes through
+     * the loading application's classloader. Minecraft's launcher process does not
+     * automatically inherit classes from the separately installed Discord app.
+     *
+     * Check this before System.load(): some SDK builds crash the host JVM from
+     * JNI_OnLoad when these classes are absent instead of returning a normal JNI error.
+     */
+    private static void verifyAndroidSdkJavaBridge() {
+        String[] requiredClasses = {
+                "com.discord.MainApplication",
+                "com.discord.socialsdk.DiscordSocialSdkInit",
+                "com.discord.socialsdk.AuthenticationClientCallback"
+        };
+        ClassLoader loader = AndroidNativeBridge.class.getClassLoader();
+        for (String className : requiredClasses) {
+            try {
+                Class.forName(className, false, loader);
+            } catch (ClassNotFoundException | LinkageError error) {
+                throw new IllegalStateException(
+                        "Discord Android SDK bridge is unavailable in the Minecraft classloader; "
+                                + "refusing to load native SDK to prevent a JVM crash. Missing: " + className,
+                        error
+                );
+            }
         }
     }
 
