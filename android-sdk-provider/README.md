@@ -35,3 +35,14 @@ Build with Java 25 and Gradle:
 The resulting mod is not a standalone RPC implementation. SDRP must use this provider's classpath and resources when initializing the Android native bridge. The provider only addresses SDK class/native packaging; it does not bundle SDRP's own JNI RPC shim.
 
 Keep the repository and generated artifact private and comply with the Discord SDK's applicable terms.
+
+
+## Automated private build
+
+The repository workflow `.github/workflows/build-android-sdk-provider.yml` builds the Android bridge APK from the pinned private sources, extracts the ARM64 native libraries and the `com.discord.socialsdk` DEX classes, converts those classes to the nested JVM JAR, and packages the Fabric provider.
+
+Before running **Actions → Build Android SDK Provider → Run workflow**, add a repository Actions secret:
+
+- `CRAFTRELAY_READ_TOKEN`: a fine-grained GitHub token with read-only Contents access to the private `idk-wdym134/CraftRelay` repository.
+
+The workflow verifies the original AAR SHA-256 and checks the required classes and native files before uploading `SDRP-Android-SDK-Provider-arm64`. It intentionally does not publish proprietary SDK inputs to the repository. If the bridge build does not contain the expected Java classes in its DEX output, the workflow stops rather than producing a misleading or incomplete mod.
