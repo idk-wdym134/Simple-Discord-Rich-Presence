@@ -79,7 +79,11 @@ public class RPClient {
                 } else {
                     LOGGER.error("Discord Android native RPC worker could not start");
                 }
-            } catch (RuntimeException | LinkageError error) {
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                LOGGER.error("Interrupted while waiting for Discord Android RPC initialization", error);
+            } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException
+                     | RuntimeException | LinkageError error) {
                 LOGGER.error("Unable to initialize Discord Android direct RPC", error);
             }
             return;
