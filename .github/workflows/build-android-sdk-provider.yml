@@ -1,0 +1,142 @@
+name: Build Android SDK Provider
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: sdrp-android-sdk-provider
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout SDRP fork
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require private CraftRelay read token
+        shell: bash
+        env:
+          CRAFTRELAY_READ_TOKEN: ${{ secrets.CRAFTRELAY_READ_TOKEN }}
+        run: |
+          if [[ -z "$CRAFTRELAY_READ_TOKEN" ]]; then
+            echo "::error::Add CRAFTRELAY_READ_TOKEN with read access to idk-wdym134/CraftRelay."
+            exit 1
+          fi
+      - name: Checkout private CraftRelay SDK inputs
+        uses: actions/checkout@v4
+        with:
+          repository: idk-wdym134/CraftRelay
+          ref: build/rpc-alpha4.4-android
+          token: ${{ secrets.CRAFTRELAY_READ_TOKEN }}
+          path: craftrelay
+          persist-credentials: false
+      - name: Checkout pinned Android bridge source
+        uses: actions/checkout@v4
+        with:
+          repository: idk-wdym134/CPvP-Bridge
+          ref: 0d8ca355b456d135e616cc644f13a85bb47b36bb
+          path: rpc-source
+          persist-credentials: false
+      - name: Assemble and verify official SDK AAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f craftrelay/rpc-sdk/discord_partner_sdk.aar.part-01
+          test -f craftrelay/rpc-sdk/discord_partner_sdk.aar.part-02
+          mkdir -p rpc-source/android-companion/app/libs
+          aar=rpc-source/android-companion/app/libs/discord_partner_sdk.aar
+          cat craftrelay/rpc-sdk/discord_partner_sdk.aar.part-01 craftrelay/rpc-sdk/discord_partner_sdk.aar.part-02 > "$aar"
+          echo "4b9214674087efeaab5a5a87a58fc92d431a1fed1bdbc2042c5bdba33f9672b2  $aar" | sha256sum --check
+          unzip -tq "$aar"
+      - name: Set up Java 17 for Android build
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: 11076708
+          packages: ''
+          log-accepted-android-sdk-licenses: false
+      - name: Install Android toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          sdkmanager --sdk_root="$sdk_root" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+          printf 'sdk.dir=%s\n' "$sdk_root" > rpc-source/android-companion/local.properties
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk_root" "$sdk_root" >> "$GITHUB_ENV"
+      - name: Build bridge APK (debug, unsigned)
+        working-directory: rpc-source/android-companion
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 https://services.gradle.org/distributions/gradle-8.7-bin.zip -o "$RUNNER_TEMP/gradle-8.7.zip"
+          unzip -q "$RUNNER_TEMP/gradle-8.7.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/gradle-8.7/bin/gradle" --no-daemon -Pandroid.useAndroidX=true :app:assembleDebug
+      - name: Extract ARM64 native libraries and DEX
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=rpc-source/android-companion/app/build/outputs/apk/debug/app-debug.apk
+          test -f "$apk"
+          mkdir -p android-sdk-provider/sdk/natives/android-arm64 "$RUNNER_TEMP/dex"
+          unzip -j "$apk" 'lib/arm64-v8a/libc++_shared.so' -d android-sdk-provider/sdk/natives/android-arm64
+          unzip -j "$apk" 'lib/arm64-v8a/libdiscord_partner_sdk.so' -d android-sdk-provider/sdk/natives/android-arm64
+          unzip -j "$apk" 'classes*.dex' -d "$RUNNER_TEMP/dex"
+          test -s android-sdk-provider/sdk/natives/android-arm64/libc++_shared.so
+          test -s android-sdk-provider/sdk/natives/android-arm64/libdiscord_partner_sdk.so
+          test -n "$(find "$RUNNER_TEMP/dex" -name 'classes*.dex' -print -quit)"
+      - name: Convert APK DEX to JVM class archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip -o "$RUNNER_TEMP/dex2jar.zip"
+          mkdir -p "$RUNNER_TEMP/dex2jar"
+          unzip -q "$RUNNER_TEMP/dex2jar.zip" -d "$RUNNER_TEMP/dex2jar"
+          d2j="$(find "$RUNNER_TEMP/dex2jar" -type f -name 'd2j-dex2jar.sh' -print -quit)"
+          test -n "$d2j"
+          mkdir -p "$RUNNER_TEMP/classes"
+          for dex in "$RUNNER_TEMP"/dex/classes*.dex; do
+            "$d2j" -f -o "$RUNNER_TEMP/classes/$(basename "$dex" .dex).jar" "$dex"
+          done
+          mkdir -p "$RUNNER_TEMP/sdk-classes"
+          for jar in "$RUNNER_TEMP"/classes/*.jar; do
+            unzip -oq "$jar" 'com/discord/socialsdk/*' -d "$RUNNER_TEMP/sdk-classes"
+          done
+          test -s "$RUNNER_TEMP/sdk-classes/com/discord/socialsdk/DiscordSocialSdkInit.class"
+          test -s "$RUNNER_TEMP/sdk-classes/com/discord/socialsdk/AuthenticationClientCallback.class"
+          mkdir -p android-sdk-provider/sdk
+          (cd "$RUNNER_TEMP/sdk-classes" && zip -qr "$GITHUB_WORKSPACE/android-sdk-provider/sdk/discord-social-sdk.jar" com/discord/socialsdk)
+          jar tf android-sdk-provider/sdk/discord-social-sdk.jar | grep -E '^com/discord/socialsdk/(DiscordSocialSdkInit|AuthenticationClientCallback)\.class$'
+      - name: Set up Java 25 and Gradle
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.2.1'
+      - name: Build and verify Fabric provider mod
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -p android-sdk-provider clean build
+          jarfile="$(find android-sdk-provider/build/libs -maxdepth 1 -name 'SDRP-Android-SDK-Provider-*.jar' -print -quit)"
+          test -n "$jarfile"
+          jar tf "$jarfile" | grep -Fx 'META-INF/jars/discord-social-sdk.jar'
+          jar tf "$jarfile" | grep -Fx 'natives/android-arm64/libdiscord_partner_sdk.so'
+          jar tf "$jarfile" | grep -Fx 'natives/android-arm64/libc++_shared.so'
+          mkdir -p provider-output
+          cp "$jarfile" provider-output/
+      - name: Upload installable provider JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: SDRP-Android-SDK-Provider-arm64
+          path: provider-output/*.jar
+          if-no-files-found: error
+          retention-days: 14
