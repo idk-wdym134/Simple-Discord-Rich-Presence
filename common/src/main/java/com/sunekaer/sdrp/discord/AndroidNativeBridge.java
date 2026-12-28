@@ -66,20 +66,65 @@ final class AndroidNativeBridge {
             throw new IllegalStateException("Discord Android RPC currently requires ARM64; detected " + arch);
         }
 
-        // Minecraft resolves this relative path from the active game directory.
-        Path directory = Path.of("config", "sdrp", "natives", "android-arm64");
         try {
-            Files.createDirectories(directory);
+            // Android's runtime sets java.io.tmpdir to the app-private cache directory.
+            // Native libraries loaded from shared/external storage are rejected by Android's
+            // linker namespace, so never fall back to the Minecraft instance/config directory.
+            Path directory = nativeDirectory();
             extract(directory, "libc++_shared.so");
             extract(directory, "libdiscord_partner_sdk.so");
             extract(directory, "libsdrp_android_rpc.so");
-            System.load(directory.resolve("libc++_shared.so").toAbsolutePath().toString());
-            System.load(directory.resolve("libdiscord_partner_sdk.so").toAbsolutePath().toString());
-            System.load(directory.resolve("libsdrp_android_rpc.so").toAbsolutePath().toString());
+
+            // Load dependencies before the JNI bridge.
+            System.load(directory.resolve("libc++_shared.so").toString());
+            System.load(directory.resolve("libdiscord_partner_sdk.so").toString());
+            System.load(directory.resolve("libsdrp_android_rpc.so").toString());
             loaded = true;
-        } catch (IOException | UnsatisfiedLinkError error) {
+        } catch (IOException | UnsatisfiedLinkError | SecurityException error) {
             throw new IllegalStateException("Could not load Discord Social SDK Android ARM64 libraries", error);
         }
+    }
+
+    private static Path nativeDirectory() throws IOException {
+        String javaTemp = System.getProperty("java.io.tmpdir", "");
+        String envTemp = System.getenv("TMPDIR");
+        String[] candidates = {javaTemp, envTemp};
+        IOException lastFailure = null;
+
+        for (String candidate : candidates) {
+            if (candidate == null || candidate.isBlank()) continue;
+            try {
+                Path base = Path.of(candidate).toAbsolutePath().normalize();
+                if (!Files.isDirectory(base) || !Files.isWritable(base)) continue;
+
+                Path realBase = base.toRealPath();
+                if (!isLinkerAccessible(realBase)) continue;
+
+                Path directory = realBase.resolve("sdrp/natives/android-arm64");
+                Files.createDirectories(directory);
+                Path realDirectory = directory.toRealPath();
+                if (!isLinkerAccessible(realDirectory) || !Files.isWritable(realDirectory)) {
+                    throw new IOException("Android native cache is outside an app-private linker path: " + realDirectory);
+                }
+                return realDirectory;
+            } catch (IOException | SecurityException error) {
+                lastFailure = error instanceof IOException
+                        ? (IOException) error
+                        : new IOException("Cannot access Android app-private temporary directory: " + candidate, error);
+            }
+        }
+
+        throw new IOException(
+                "No writable app-private Android cache directory is available; refusing shared/external storage. "
+                        + "java.io.tmpdir=" + javaTemp + ", TMPDIR=" + envTemp,
+                lastFailure
+        );
+    }
+
+    private static boolean isLinkerAccessible(Path path) {
+        String value = path.toString();
+        return value.equals("/data") || value.startsWith("/data/")
+                || value.equals("/mnt/expand") || value.startsWith("/mnt/expand/");
     }
 
     private static void extract(Path directory, String file) throws IOException {
