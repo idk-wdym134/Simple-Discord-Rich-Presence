@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "id": "sdrp",
-  "version": "1.0.0",
+  "id": "${mod_id}",
+  "version": "${version}",
   "name": "Simple Discord Rich Presence",
   "description": "Simple Discord Rich Presence",
   "authors": [
@@ -20,9 +20,9 @@
     ]
   },
   "depends": {
-    "fabric-api": ">=0.170.0",
-    "minecraft": ">=26.3",
-    "nanitelibrary": ">=26.3.0.6"
+    "fabric-api": "${fabric_api_version_range}",
+    "minecraft": "${minecraft_version_range_semver}",
+    "nanitelibrary": "${nanite_library_version_semver}"
   },
   "suggests": {
     "sdrp_android_sdk_provider": "*"
