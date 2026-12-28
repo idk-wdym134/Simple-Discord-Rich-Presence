@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "sdrp_android_sdk_provider",
+  "version": "${version}",
+  "name": "SDRP Android SDK Provider",
+  "description": "Private Android ARM64 Discord Social SDK Java bridge and native libraries for Simple Discord Rich Presence.",
+  "environment": "client",
+  "jars": [
+    { "file": "META-INF/jars/discord-social-sdk.jar" }
+  ],
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "~26.3",
+    "sdrp": "*"
+  }
+}
