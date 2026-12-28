@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "sdrp_android_sdk_provider",
-  "version": "${version}",
+  "version": "1.0.0+mc26.3",
   "name": "SDRP Android SDK Provider",
   "description": "Private Android ARM64 Discord Social SDK Java bridge and native libraries for Simple Discord Rich Presence.",
   "environment": "client",
