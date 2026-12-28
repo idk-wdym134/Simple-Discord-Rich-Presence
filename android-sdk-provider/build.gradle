@@ -1,0 +1,37 @@
+plugins { id 'java-library' }
+
+group = 'com.sunekaer.sdrp'
+version = '1.0.0+mc26.3'
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+
+// Private SDK inputs are intentionally not committed. Supply the extracted Java
+// bridge JAR and ARM64 native libraries from the user's private CraftRelay build.
+def sdkJar = layout.projectDirectory.file('sdk/discord-social-sdk.jar')
+def nativeDir = layout.projectDirectory.dir('sdk/natives/android-arm64')
+
+tasks.register('verifySdkInputs') {
+    inputs.file(sdkJar)
+    inputs.dir(nativeDir)
+    doLast {
+        if (!sdkJar.asFile.isFile()) throw new GradleException('Missing sdk/discord-social-sdk.jar')
+        def entries = zipTree(sdkJar).matching { include 'com/discord/socialsdk/DiscordSocialSdkInit.class', 'com/discord/socialsdk/AuthenticationClientCallback.class' }.files
+        if (entries.size() != 2) throw new GradleException('SDK JAR must contain DiscordSocialSdkInit and AuthenticationClientCallback')
+        ['libc++_shared.so', 'libdiscord_partner_sdk.so'].each { name ->
+            if (!nativeDir.file(name).asFile.isFile()) throw new GradleException("Missing ARM64 native library: ${name}")
+        }
+    }
+}
+
+processResources {
+    dependsOn tasks.named('verifySdkInputs')
+    from(sdkJar) { into 'META-INF/jars'; rename { 'discord-social-sdk.jar' } }
+    from(nativeDir) { into 'natives/android-arm64' }
+    inputs.file(sdkJar)
+    inputs.dir(nativeDir)
+}
+
+jar {
+    archiveBaseName = 'SDRP-Android-SDK-Provider'
+    manifest { attributes('Implementation-Title': 'SDRP Android SDK Provider', 'Implementation-Version': project.version) }
+}
